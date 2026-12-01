@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>雨と雷 アンビエントスクリーンセーバー</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #060d1a; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+
+    .panel {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      background: rgba(3, 8, 18, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid rgba(60, 130, 255, 0.15);
+      z-index: 20;
+    }
+
+    input[type=range] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(96,165,250,0.3);
+      outline: none;
+      accent-color: #60a5fa;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #60a5fa;
+      cursor: pointer;
+      box-shadow: 0 0 6px rgba(96,165,250,0.7);
+    }
+
+    .ctrl-btn {
+      padding: 5px 14px;
+      border-radius: 9999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+      user-select: none;
+      border: none;
+    }
+    .ctrl-btn:active { transform: scale(0.95); }
+
+    /* Lightning flash overlay */
+    #flash {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 15;
+      opacity: 0;
+    }
+    .flash-anim { animation: lightning 0.45s ease-out forwards; }
+    @keyframes lightning {
+      0%  { opacity: 0.9; background: rgba(200,225,255,0.65); }
+      12% { opacity: 0.25; }
+      22% { opacity: 0.80; background: rgba(220,235,255,0.5); }
+      38% { opacity: 0.1; }
+      48% { opacity: 0.55; background: rgba(200,225,255,0.3); }
+      100%{ opacity: 0; }
+    }
+
+    /* Sound wave indicator */
+    .wave-bar {
+      display: inline-block;
+      width: 3px;
+      border-radius: 1px;
+      background: #60a5fa;
+      margin: 0 1px;
+      transition: height 0.1s;
+    }
+    @keyframes wave-anim {
+      0%,100%{ height:4px;  }
+      50%     { height:14px; }
+    }
+    .wave-bar.playing { animation: wave-anim 0.6s ease-in-out infinite; }
+    .wave-bar:nth-child(2).playing { animation-delay: 0.1s; }
+    .wave-bar:nth-child(3).playing { animation-delay: 0.2s; }
+    .wave-bar:nth-child(4).playing { animation-delay: 0.3s; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" aria-label="雨と雷スクリーンセーバーキャンバス"></canvas>
+  <div id="flash" aria-hidden="true"></div>
+
+  <!-- ─── Control panel ─── -->
+  <div class="panel p-3 pb-4" role="region" aria-label="スクリーンセーバーコントロール">
+    <div class="max-w-4xl mx-auto space-y-2">
+      <h1 class="text-blue-300 text-xs font-bold text-center tracking-widest uppercase select-none">
+        Rain &amp; Thunder — Ambient Screensaver
+      </h1>
+
+      <!-- Sliders row -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div>
+          <label class="text-xs text-gray-400 font-semibold flex justify-between" for="intensity">
+            雨の強度 <span id="intensityVal" class="text-blue-300">5</span>
+          </label>
+          <input id="intensity" type="range" min="1" max="10" step="1" value="5"
+                 class="w-full mt-1" aria-label="雨の強度（1=小雨〜10=豪雨）">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 font-semibold flex justify-between" for="windAngle">
+            風向き <span id="windAngleVal" class="text-blue-300">10°</span>
+          </label>
+          <input id="windAngle" type="range" min="-40" max="40" step="1" value="10"
+                 class="w-full mt-1" aria-label="風向き（マイナス=左・プラス=右）">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 font-semibold flex justify-between" for="rainSpeed">
+            落下速度 <span id="rainSpeedVal" class="text-blue-300">1.0×</span>
+          </label>
+          <input id="rainSpeed" type="range" min="0.3" max="3" step="0.1" value="1"
+                 class="w-full mt-1" aria-label="雨の落下速度">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 font-semibold flex justify-between" for="fogAmount">
+            霧/窓曇り <span id="fogAmountVal" class="text-blue-300">低</span>
+          </label>
+          <input id="fogAmount" type="range" min="0" max="5" step="1" value="2"
+                 class="w-full mt-1" aria-label="霧・窓の曇り量">
+        </div>
+      </div>
+
+      <!-- Buttons row -->
+      <div class="flex flex-wrap justify-center gap-2 items-center">
+        <!-- Sound button -->
+        <button id="soundBtn"
+          class="ctrl-btn bg-blue-900 hover:bg-blue-800 text-white flex items-center gap-1.5"
+          aria-label="雨音ON/OFF" aria-pressed="false">
+          <span>🔇</span>
+          <span id="soundLabel">雨音 OFF</span>
+          <div class="flex items-end gap-0.5" aria-hidden="true">
+            <div class="wave-bar" style="height:4px"></div>
+            <div class="wave-bar" style="height:4px"></div>
+            <div class="wave-bar" style="height:4px"></div>
+            <div class="wave-bar" style="height:4px"></div>
+          </div>
+        </button>
+
+        <!-- Lightning now -->
+        <button id="lightningBtn"
+          class="ctrl-btn bg-yellow-700 hover:bg-yellow-600 text-white"
+          aria-label="稲妻フラッシュを即発動">⚡ 稲妻</button>
+
+        <!-- Auto lightning -->
+        <button id="autoLightningBtn"
+          class="ctrl-btn bg-gray-700 hover:bg-gray-600 text-white"
+          aria-label="自動稲妻ON/OFF" aria-pressed="false">🌩 自動 OFF</button>
+
+        <!-- Thunder sound only -->
+        <button id="thunderBtn"
+          class="ctrl-btn bg-gray-700 hover:bg-gray-600 text-white"
+          aria-label="雷鳴音を再生">🎵 雷鳴</button>
+
+        <!-- Fullscreen -->
+        <button id="fsBtn"
+          class="ctrl-btn bg-gray-700 hover:bg-gray-600 text-white"
+          aria-label="フルスクリーン切替">⛶ 全画面</button>
+      </div>
+
+      <!-- Status bar -->
+      <div class="flex justify-center gap-4 text-xs text-gray-600 font-mono" aria-hidden="true">
+        <span id="statStreaks">雨筋: 0</span>
+        <span id="statDrops">水滴: 0</span>
+        <span id="statFps">fps: —</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ─── Canvas ───────────────────────────────────────────────────────────────────
+    const canvas = document.getElementById('canvas');
+    const ctx    = canvas.getContext('2d');
+    const flashEl= document.getElementById('flash');
+
+    const PANEL_H = 160;
+
+    function resize() {
+      canvas.width  = window.innerWidth;
+      canvas.height = Math.max(100, window.innerHeight - PANEL_H);
+      initDroplets();
+      initStreaks();
+    }
+    window.addEventListener('resize', resize);
+
+    // ─── State ────────────────────────────────────────────────────────────────────
+    let intensity  = 5;
+    let windAngle  = 10;
+    let rainSpeed  = 1.0;
+    let fogAmount  = 2;
+    let autoLight  = false;
+    let autoTimer  = 180;
+    let soundOn    = false;
+    let frame      = 0;
+
+    try {
+      const sv = localStorage.getItem('rain-screensaver-v2');
+      if (sv) {
+        const p = JSON.parse(sv);
+        intensity = p.intensity ?? intensity;
+        windAngle = p.windAngle ?? windAngle;
+        rainSpeed = p.rainSpeed ?? rainSpeed;
+        fogAmount = p.fogAmount ?? fogAmount;
+      }
+    } catch(e) {}
+
+    function saveState() {
+      try { localStorage.setItem('rain-screensaver-v2', JSON.stringify({ intensity, windAngle, rainSpeed, fogAmount })); } catch(e) {}
+    }
+
+    // ─── Audio ────────────────────────────────────────────────────────────────────
+    let audioCtx       = null;
+    let rainSourceNode = null;
+    let rainGain       = null;
+
+    function ensureAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    function startRain() {
+      ensureAudio();
+      if (rainSourceNode) return;
+
+      // White noise buffer (2s looped)
+      const sr  = audioCtx.sampleRate;
+      const buf = audioCtx.createBuffer(2, sr * 2, sr);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
+        for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * 0.3;
+      }
+
+      rainSourceNode = audioCtx.createBufferSource();
+      rainSourceNode.buffer = buf;
+      rainSourceNode.loop   = true;
+
+      // Filter chain: lowpass + slight midboost for realism
+      const lp = audioCtx.createBiquadFilter();
+      lp.type            = 'lowpass';
+      lp.frequency.value = 500 + intensity * 80;
+      lp.Q.value         = 0.7;
+
+      const hp = audioCtx.createBiquadFilter();
+      hp.type            = 'highpass';
+      hp.frequency.value = 80;
+
+      rainGain = audioCtx.createGain();
+      rainGain.gain.value = 0.12 + intensity * 0.025;
+
+      rainSourceNode.connect(lp);
+      lp.connect(hp);
+      hp.connect(rainGain);
+      rainGain.connect(audioCtx.destination);
+      rainSourceNode.start();
+    }
+
+    function stopRain() {
+      if (rainGain) {
+        rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.4);
+        setTimeout(() => {
+          try { rainSourceNode.stop(); } catch(e) {}
+          rainSourceNode = null;
+          rainGain       = null;
+        }, 600);
+      }
+    }
+
+    function playThunder() {
+      ensureAudio();
+      const sr  = audioCtx.sampleRate;
+      const dur = 2.5;
+      const buf = audioCtx.createBuffer(1, Math.round(sr * dur), sr);
+      const d   = buf.getChannelData(0);
+      // Shaped noise: loud crack + rolling rumble
+      for (let i = 0; i < d.length; i++) {
+        const t   = i / sr;
+        const env = t < 0.05
+          ? t / 0.05                               // attack
+          : Math.exp(-t * 1.8);                    // decay
+        d[i] = (Math.random() * 2 - 1) * env * 0.9;
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const lp   = audioCtx.createBiquadFilter();
+      lp.type            = 'lowpass';
+      lp.frequency.value = 180;
+      const g = audioCtx.createGain();
+      g.gain.value = 0.6;
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(audioCtx.destination);
+      src.start();
+    }
+
+    // ─── Rain streaks ─────────────────────────────────────────────────────────────
+    let streaks = [];
+
+    function mkStreak() {
+      const W = canvas.width, H = canvas.height;
+      return {
+        x:       Math.random() * (W + 300) - 150,
+        y:       Math.random() * H - H,
+        len:     Math.random() * 65 + 18,
+        speed:   (Math.random() * 7 + 5) * rainSpeed,
+        opacity: Math.random() * 0.4 + 0.07,
+        width:   Math.random() * 1.3 + 0.2
+      };
+    }
+
+    function initStreaks() {
+      const target = Math.round(intensity * 22);
+      streaks = [];
+      for (let i = 0; i < target; i++) {
+        const s = mkStreak();
+        s.y = Math.random() * canvas.height; // already on screen
+        streaks.push(s);
+      }
+    }
+
+    function updateStreaks() {
+      const target   = Math.round(intensity * 22);
+      const angleRad = (windAngle * Math.PI) / 180;
+      const dxPerPx  = Math.tan(angleRad);
+
+      // Adjust count
+      while (streaks.length < target) streaks.push(mkStreak());
+      if (streaks.length > target + 10) streaks.splice(target);
+
+      ctx.save();
+      streaks.forEach(s => {
+        s.y += s.speed * rainSpeed;
+        s.x += s.speed * rainSpeed * dxPerPx;
+        if (s.y > canvas.height + 80) {
+          Object.assign(s, mkStreak());
+          s.y = -s.len - Math.random() * 60;
+        }
+        if (s.x > canvas.width + 200)  s.x = -200;
+        if (s.x < -200) s.x = canvas.width + 200;
+
+        ctx.globalAlpha = s.opacity;
+        ctx.strokeStyle = '#90bbff';
+        ctx.lineWidth   = s.width;
+        ctx.lineCap     = 'round';
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x + dxPerPx * s.len, s.y + s.len);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    // ─── Window droplets ─────────────────────────────────────────────────────────
+    let drops = [];
+    let dropSpawnTimer = 0;
+
+    function initDroplets() { drops = []; }
+
+    function mkDrop() {
+      return {
+        x:    Math.random() * canvas.width,
+        y:    Math.random() * canvas.height * 0.25,
+        r:    Math.random() * 9 + 3,
+        vy:   Math.random() * 1.2 + 0.3,
+        trail:[],
+        life: 1.0
+      };
+    }
+
+    function spawnDrop() { drops.push(mkDrop()); }
+
+    function updateDroplets() {
+      dropSpawnTimer++;
+      const spawnEvery = Math.max(2, Math.round(20 / intensity));
+      if (dropSpawnTimer % spawnEvery === 0 && drops.length < intensity * 8) spawnDrop();
+
+      drops = drops.filter(d => d.life > 0.05 && d.y < canvas.height + 20);
+
+      ctx.save();
+      drops.forEach(d => {
+        d.y    += d.vy;
+        d.x    += (Math.random() - 0.5) * 0.5;
+        d.vy    = Math.min(d.vy + 0.04, 5 * rainSpeed);
+
+        d.trail.push({ x: d.x, y: d.y });
+        if (d.trail.length > 22) d.trail.shift();
+
+        // Trail
+        if (d.trail.length > 2) {
+          ctx.strokeStyle = 'rgba(130,195,255,0.3)';
+          ctx.lineWidth   = d.r * 0.38;
+          ctx.lineCap     = 'round';
+          ctx.lineJoin    = 'round';
+          ctx.beginPath();
+          ctx.moveTo(d.trail[0].x, d.trail[0].y);
+          d.trail.forEach(pt => ctx.lineTo(pt.x, pt.y));
+          ctx.stroke();
+        }
+
+        // Droplet
+        const grad = ctx.createRadialGradient(
+          d.x - d.r * 0.3, d.y - d.r * 0.3, 0,
+          d.x, d.y, d.r
+        );
+        grad.addColorStop(0,   'rgba(230,245,255,0.95)');
+        grad.addColorStop(0.4, 'rgba(140,200,255,0.55)');
+        grad.addColorStop(1,   'rgba(70,130,255,0.12)');
+
+        ctx.globalAlpha = d.life * 0.95;
+        ctx.fillStyle   = grad;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Specular highlight
+        ctx.globalAlpha = d.life * 0.6;
+        ctx.fillStyle   = 'rgba(255,255,255,0.7)';
+        ctx.beginPath();
+        ctx.arc(d.x - d.r * 0.3, d.y - d.r * 0.3, d.r * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (d.y > canvas.height * 0.88) d.life -= 0.06;
+      });
+      ctx.restore();
+    }
+
+    // ─── Lightning bolt ───────────────────────────────────────────────────────────
+    function triggerLightning(withSound = false) {
+      // Flash
+      flashEl.classList.remove('flash-anim');
+      void flashEl.offsetWidth;
+      flashEl.classList.add('flash-anim');
+      flashEl.addEventListener('animationend', () => flashEl.classList.remove('flash-anim'), { once: true });
+
+      // Draw bolt on canvas
+      ctx.save();
+      ctx.strokeStyle = 'rgba(220,235,255,0.95)';
+      ctx.lineWidth   = 1.5;
+      ctx.shadowColor = '#a0d0ff';
+      ctx.shadowBlur  = 18;
+      const lx0 = canvas.width  * (0.2 + Math.random() * 0.6);
+      let   lx  = lx0, ly = 0;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      while (ly < canvas.height * 0.75) {
+        const jag = (Math.random() - 0.5) * 110;
+        const jy  = Math.random() * 55 + 18;
+        lx += jag; ly += jy;
+        ctx.lineTo(lx, ly);
+        // Branch
+        if (Math.random() > 0.65) {
+          const bx = lx + (Math.random() - 0.5) * 60;
+          const by = ly + Math.random() * 50;
+          ctx.moveTo(lx, ly);
+          ctx.lineTo(bx, by);
+          ctx.moveTo(lx, ly);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      if (withSound && soundOn) playThunder();
+    }
+
+    // ─── Background ──────────────────────────────────────────────────────────────
+    const fogLabels = ['なし','低','中','高','霧','濃霧'];
+
+    function drawBackground() {
+      const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      grad.addColorStop(0, '#040c1c');
+      grad.addColorStop(0.5, '#071428');
+      grad.addColorStop(1, '#091a38');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Fog / condensation layer
+      if (fogAmount > 0) {
+        ctx.save();
+        ctx.globalAlpha = fogAmount * 0.018;
+        ctx.fillStyle = '#7aaadd';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+
+      // Distant city lights glow (subtle)
+      ctx.save();
+      const cityY = canvas.height * 0.75;
+      const cityGrad = ctx.createLinearGradient(0, cityY, 0, canvas.height);
+      cityGrad.addColorStop(0, 'rgba(50,80,130,0.08)');
+      cityGrad.addColorStop(1, 'rgba(60,90,150,0.15)');
+      ctx.fillStyle = cityGrad;
+      ctx.fillRect(0, cityY, canvas.width, canvas.height - cityY);
+      ctx.restore();
+
+      // Window frame
+      if (fogAmount > 0) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(80,110,160,${fogAmount * 0.025})`;
+        ctx.lineWidth   = 10;
+        ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+        ctx.restore();
+      }
+    }
+
+    // ─── FPS counter ─────────────────────────────────────────────────────────────
+    let fpsCount = 0, fpsLast = performance.now();
+    function tickFps() {
+      fpsCount++;
+      const now = performance.now();
+      if (now - fpsLast >= 1000) {
+        document.getElementById('statFps').textContent    = 'fps: ' + fpsCount;
+        document.getElementById('statStreaks').textContent = '雨筋: ' + streaks.length;
+        document.getElementById('statDrops').textContent  = '水滴: ' + drops.length;
+        fpsCount = 0;
+        fpsLast  = now;
+      }
+    }
+
+    // ─── Main loop ────────────────────────────────────────────────────────────────
+    function loop() {
+      frame++;
+      drawBackground();
+      updateStreaks();
+      updateDroplets();
+
+      if (autoLight) {
+        autoTimer--;
+        if (autoTimer <= 0) {
+          triggerLightning(true);
+          autoTimer = Math.round(Math.random() * 350 + 100);
+        }
+      }
+
+      tickFps();
+      requestAnimationFrame(loop);
+    }
+
+    // ─── Slider binding ───────────────────────────────────────────────────────────
+    function bindSlider(id, getter, setter, valId, fmt) {
+      const el = document.getElementById(id);
+      const vl = document.getElementById(valId);
+      el.value = getter();
+      if (vl) vl.textContent = fmt ? fmt(getter()) : getter();
+      el.addEventListener('input', () => {
+        setter(parseFloat(el.value));
+        if (vl) vl.textContent = fmt ? fmt(parseFloat(el.value)) : el.value;
+        saveState();
+      });
+    }
+
+    bindSlider('intensity',  () => intensity, v => { intensity = Math.round(v); initStreaks(); }, 'intensityVal', v => Math.round(v));
+    bindSlider('windAngle',  () => windAngle, v => { windAngle = Math.round(v); },                'windAngleVal', v => Math.round(v) + '°');
+    bindSlider('rainSpeed',  () => rainSpeed, v => { rainSpeed = v; },                            'rainSpeedVal', v => v.toFixed(1) + '×');
+    bindSlider('fogAmount',  () => fogAmount, v => { fogAmount = Math.round(v); },                'fogAmountVal', v => fogLabels[Math.round(v)] || Math.round(v));
+
+    // ─── Sound button ─────────────────────────────────────────────────────────────
+    document.getElementById('soundBtn').addEventListener('click', () => {
+      soundOn = !soundOn;
+      const btn   = document.getElementById('soundBtn');
+      const label = document.getElementById('soundLabel');
+      const bars  = btn.querySelectorAll('.wave-bar');
+      btn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
+      if (soundOn) {
+        startRain();
+        btn.querySelector('span').textContent = '🔊';
+        label.textContent = '雨音 ON';
+        btn.className = btn.className.replace('bg-blue-900', 'bg-blue-600');
+        bars.forEach(b => b.classList.add('playing'));
+      } else {
+        stopRain();
+        btn.querySelector('span').textContent = '🔇';
+        label.textContent = '雨音 OFF';
+        btn.className = btn.className.replace('bg-blue-600', 'bg-blue-900');
+        bars.forEach(b => b.classList.remove('playing'));
+      }
+    });
+
+    // ─── Lightning buttons ────────────────────────────────────────────────────────
+    document.getElementById('lightningBtn').addEventListener('click', () => triggerLightning(true));
+
+    document.getElementById('autoLightningBtn').addEventListener('click', () => {
+      autoLight = !autoLight;
+      const btn = document.getElementById('autoLightningBtn');
+      btn.setAttribute('aria-pressed', autoLight ? 'true' : 'false');
+      btn.textContent = autoLight ? '🌩 自動 ON' : '🌩 自動 OFF';
+      btn.className   = btn.className
+        .replace(/\bbg-(?:gray-700|yellow-700)\b/, '')
+        .trimEnd();
+      btn.classList.add(autoLight ? 'bg-yellow-700' : 'bg-gray-700');
+    });
+
+    document.getElementById('thunderBtn').addEventListener('click', () => { ensureAudio(); playThunder(); });
+
+    // ─── Fullscreen ───────────────────────────────────────────────────────────────
+    document.getElementById('fsBtn').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    });
+
+    // ─── Keyboard shortcuts ───────────────────────────────────────────────────────
+    document.addEventListener('keydown', e => {
+      if (e.key === 'l' || e.key === 'L') triggerLightning(true);
+      if (e.key === 's' || e.key === 'S') document.getElementById('soundBtn').click();
+      if (e.key === 'a' || e.key === 'A') document.getElementById('autoLightningBtn').click();
+      if (e.key === 'F' && e.shiftKey)    document.getElementById('fsBtn').click();
+    });
+
+    // ─── Init ────────────────────────────────────────────────────────────────────
+    resize();
+    loop();
+  </script>
+</body>
+</html>
